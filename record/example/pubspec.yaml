@@ -14,12 +14,14 @@ dependencies:
   path: ^1.8.0
   path_provider:
     git:
-      url: https://gitee.com/openharmony-sig/flutter_packages.git
+      url: https://gitcode.com/openharmony-sig/flutter_packages.git
       path: packages/path_provider/path_provider
+      ref: br_path_provider-v2.1.4_ohos
   audioplayers:
     git:
-      url: https://gitee.com/openharmony-sig/flutter_audioplayers.git
+      url: https://gitcode.com/openharmony-sig/flutter_audioplayers.git
       path: packages/audioplayers
+      ref: br_audioplayers-v6.1.0_ohos
   web: ^0.5.1
 
   flutter:

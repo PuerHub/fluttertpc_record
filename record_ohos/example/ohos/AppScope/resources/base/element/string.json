@@ -3,6 +3,10 @@
     {
       "name": "app_name",
       "value": "record_ohos_example"
+    },
+    {
+      "name": "reason",
+      "value": "录制音频需要麦克风权限"
     }
   ]
 }

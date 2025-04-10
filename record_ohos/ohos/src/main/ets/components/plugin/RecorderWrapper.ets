@@ -68,7 +68,7 @@ export class RecorderWrapper {
         this.start(config, result)
       }
     } catch (e) {
-      result.error(this.TAG +" record", e.message, e.cause);
+      result.error(this.TAG + " record", e.message, e.cause);
     }
   }
 
@@ -91,16 +91,20 @@ export class RecorderWrapper {
   }
 
   isRecording(result: MethodResult) {
-    result.success(this.recorder!.isRecording)
+    if(this.recorder == null){
+      result.success(false);
+    }else{
+      result.success(this.recorder.isRecording);
+    }
   }
 
   getAmplitude(result: MethodResult) {
     if (this.recorder != null) {
-        let amps = this.recorder!.getAmplitude();
-        let amp: Map<string, number> = new Map<string, number>();
-        amp.set("current", amps[0]);
-        amp.set("max", amps[1]);
-        result.success(amp)
+      let amps = this.recorder!.getAmplitude();
+      let amp: Map<string, number> = new Map<string, number>();
+      amp.set("current", amps[0]);
+      amp.set("max", amps[1]);
+      result.success(amp)
     } else {
       result.success(null)
     }
@@ -111,7 +115,7 @@ export class RecorderWrapper {
       this.recorder!.resume()
       result.success(null)
     } catch (e) {
-      result.error(this.TAG+" record", e, "")
+      result.error(this.TAG + " record", e, "")
     }
   }
 
@@ -134,7 +138,7 @@ export class RecorderWrapper {
       this.recorder!.cancel()
       result.success(null)
     } catch (e) {
-      result.error(this.TAG+" record", e, "")
+      result.error(this.TAG + " record", e, "")
     }
   }
 

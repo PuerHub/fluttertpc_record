@@ -12,17 +12,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import bundleManager from '@ohos.bundle.bundleManager';
-import abilityAccessCtrl, { Permissions } from '@ohos.abilityAccessCtrl';
-import { FlutterPlugin, FlutterPluginBinding, MethodChannel, } from '@ohos/flutter_ohos';
+import {
+  AbilityAware,
+  AbilityPluginBinding,
+  FlutterPlugin,
+  FlutterPluginBinding,
+  MethodChannel,
+} from '@ohos/flutter_ohos';
 import { MethodCallHandlerImpl } from './MethodCallHandlerImpl';
+import PermissionManager from '../permission/PermissionManager'
 
-export default class RecordOhosPlugin implements FlutterPlugin {
+export default class RecordOhosPlugin implements FlutterPlugin, AbilityAware {
   private readonly TAG: string = 'RecordOhosPlugin';
   private readonly MESSAGES_CHANNEL = 'com.llfbandit.record/messages';
   private channel: MethodChannel | null = null;
+  private permissionManager: PermissionManager;
+  private abilityBinding: AbilityPluginBinding | null = null;
 
   constructor() {
+    this.permissionManager = new PermissionManager();
   }
 
   getUniqueClassName(): string {
@@ -31,9 +39,9 @@ export default class RecordOhosPlugin implements FlutterPlugin {
 
   onAttachedToEngine(binding: FlutterPluginBinding): void {
     this.channel = new MethodChannel(binding.getBinaryMessenger(), this.MESSAGES_CHANNEL);
-    let methodCallHandlerImpl: MethodCallHandlerImpl = new MethodCallHandlerImpl(binding.getBinaryMessenger());
+    let methodCallHandlerImpl: MethodCallHandlerImpl =
+      new MethodCallHandlerImpl(binding.getBinaryMessenger(), this.permissionManager);
     this.channel.setMethodCallHandler(methodCallHandlerImpl);
-    this.checkPermission();
   }
 
   onDetachedFromEngine(binding: FlutterPluginBinding): void {
@@ -43,48 +51,12 @@ export default class RecordOhosPlugin implements FlutterPlugin {
     }
   }
 
-  async checkPermission(): Promise<void> {
-    const permissions: Array<Permissions> = ['ohos.permission.MICROPHONE'];
-    let atManager = abilityAccessCtrl.createAtManager();
-    let grantStatus: abilityAccessCtrl.GrantStatus;
-    let tokenId: number;
-    try {
-      let bundleInfo: bundleManager.BundleInfo =
-        await bundleManager.getBundleInfoForSelf(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
-      let appInfo: bundleManager.ApplicationInfo = bundleInfo.appInfo;
-      tokenId = appInfo.accessTokenId;
-      try {
-        grantStatus = await atManager.checkAccessToken(tokenId, permissions[0]);
-        if (grantStatus !== abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
-          this.requestNecessaryPermissions(permissions);
-        }
-      } catch (err) {
-        console.error(this.TAG + ` checkAccessToken failed, code is ${err.code}, message is ${err.message}`);
-      }
-    } catch (err) {
-      console.error(this.TAG + ` getBundleInfoForSelf failed, code is ${err.code}, message is ${err.message}`);
-    }
-
+  onAttachedToAbility(binding: AbilityPluginBinding): void {
+    this.abilityBinding = binding;
+    this.permissionManager.setUIAbility(this.abilityBinding.getAbility());
   }
 
-  /**
-   * 申请录音授权
-   * @param permissions
-   */
-  requestNecessaryPermissions(permissions: Array<Permissions>): void {
-    let context = getContext(this);
-    let atManager = abilityAccessCtrl.createAtManager();
-    atManager.requestPermissionsFromUser(context, permissions).then((data) => {
-      let grantStatus: Array<number> = data.authResults;
-      let length: number = grantStatus.length;
-      for (let i = 0; i < length; i++) {
-        if (grantStatus[i] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
-        } else {
-          return;
-        }
-      }
-    }).catch((err: Error) => {
-      console.error(this.TAG + ` requestPermissionsFromUser failed, code is ${err.name}, message is ${err.message}`);
-    });
+  onDetachedFromAbility(): void {
+    this.permissionManager.setUIAbility(null);
   }
 }

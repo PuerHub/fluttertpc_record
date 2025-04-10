@@ -16,14 +16,17 @@ import { MethodCall, MethodResult, BinaryMessenger, MethodCallHandler } from '@o
 import { RecorderWrapper } from './RecorderWrapper';
 import { RecordConfig } from './RecordConfig';
 import { Utils } from './Utils';
+import PermissionManager from '../permission/PermissionManager';
 
 export class MethodCallHandlerImpl implements MethodCallHandler {
   private readonly TAG = 'MethodCallHandlerImpl';
   private messenger: BinaryMessenger;
   private recorders: Map<string, RecorderWrapper> = new Map<string, RecorderWrapper>();
+  private permissionManager: PermissionManager;
 
-  constructor(messenger: BinaryMessenger) {
+  constructor(messenger: BinaryMessenger, permissionManager: PermissionManager) {
     this.messenger = messenger;
+    this.permissionManager = permissionManager;
   }
 
   onMethodCall(call: MethodCall, result: MethodResult): void {
@@ -41,7 +44,6 @@ export class MethodCallHandlerImpl implements MethodCallHandler {
       }
       return;
     }
-
     let recorder = this.recorders.get(recorderId);
     if (recorder == null) {
       result.error(this.TAG + " record",
@@ -51,13 +53,17 @@ export class MethodCallHandlerImpl implements MethodCallHandler {
     }
     switch (call.method) {
       case "start":
-        let config = this.getRecordConfig(call);
-        recorder.startRecordingToFile(config, result);
+        this.permissionManager.checkPermission().then(() => {
+          let config = this.getRecordConfig(call);
+          recorder?.startRecordingToFile(config, result);
+        })
         break;
       case "startStream":
         try {
-          let config = this.getRecordConfig(call);
-          recorder.startRecordingToStream(config, result);
+          this.permissionManager.checkPermission().then(() => {
+            let config = this.getRecordConfig(call);
+            recorder?.startRecordingToStream(config, result);
+          })
         } catch (e) {
           result.error(this.TAG + " record", "Cannot create recording configuration.", e)
         }
@@ -81,7 +87,7 @@ export class MethodCallHandlerImpl implements MethodCallHandler {
         recorder.cancel(result);
         break;
       case "hasPermission":
-        result.success(true);
+        this.permissionManager.hasPermission(result)
         break;
       case "getAmplitude":
         recorder.getAmplitude(result);

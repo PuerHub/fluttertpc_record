@@ -60,15 +60,15 @@ export class MethodCallHandlerImpl implements MethodCallHandler {
         })
         break;
       case "startStream":
-        try {
-          this.permissionManager.checkPermission().then(() => {
-            let config = this.getRecordConfig(call);
-            recorder?.startRecordingToStream(config, result);
-          })
-        } catch (e) {
-          const error = e as Error;
-          result.error(this.TAG + " record", "Cannot create recording configuration.", error.message)
-        }
+        this.permissionManager.checkPermission().then(() => {
+          let config = this.getRecordConfig(call);
+          if (config.path.trim() === '') {
+            config.path = this.createDefaultStreamPath(config.encoder);
+          }
+          recorder?.startRecordingToStream(config, result);
+        }).catch((e: Error) => {
+          result.error(this.TAG + " record", "Cannot create recording configuration.", e.message)
+        })
         break;
       case "stop":
         recorder.stop(result);
@@ -111,28 +111,52 @@ export class MethodCallHandlerImpl implements MethodCallHandler {
   };
 
   getRecordConfig(call: MethodCall): RecordConfig {
-      let config = call.argument("androidConfig") as Map<string, Object>;
-      const recordConfig = new RecordConfig();
-      recordConfig.path = call.argument("path");
-      recordConfig.encoder = Utils.firstNonNull(call.argument("encoder"), "aacLc");
-      recordConfig.bitRate = Utils.firstNonNull(call.argument("bitRate"), 128000);
-      recordConfig.sampleRate = Utils.firstNonNull(call.argument("sampleRate"), 44100);
-      recordConfig.numChannels = Utils.firstNonNull(call.argument("numChannels"), 2);
-      recordConfig.autoGain = Utils.firstNonNull(call.argument("autoGain"), false);
-      recordConfig.echoCancel = Utils.firstNonNull(call.argument("echoCancel"), false);
-      recordConfig.noiseSuppress = Utils.firstNonNull(call.argument("noiseSuppress"), false);
-      let isMuteAudio: boolean = false;
-      if (config) {
-        isMuteAudio = config.get("muteAudio") as boolean ?? false;
-      }
-      recordConfig.muteAudio = isMuteAudio;
-      const streamBufferSize = call.argument("streamBufferSize") as number;
-      if (streamBufferSize !== undefined && streamBufferSize !== null) {
-        recordConfig.streamBufferSize = streamBufferSize;
-      }
-      recordConfig.enableBackgroundRecording = Utils.firstNonNull(call.argument("enableBackgroundRecording"), true);
-      return recordConfig;
+    let config = call.argument("androidConfig") as Map<string, Object>;
+    const recordConfig = new RecordConfig();
+    const rawPath: string | null = call.argument("path") as string | null;
+    recordConfig.path = rawPath ?? '';
+    recordConfig.encoder = Utils.firstNonNull(call.argument("encoder"), "aacLc");
+    recordConfig.bitRate = Utils.firstNonNull(call.argument("bitRate"), 128000);
+    recordConfig.sampleRate = Utils.firstNonNull(call.argument("sampleRate"), 44100);
+    recordConfig.numChannels = Utils.firstNonNull(call.argument("numChannels"), 2);
+    recordConfig.autoGain = Utils.firstNonNull(call.argument("autoGain"), false);
+    recordConfig.echoCancel = Utils.firstNonNull(call.argument("echoCancel"), false);
+    recordConfig.noiseSuppress = Utils.firstNonNull(call.argument("noiseSuppress"), false);
+    let isMuteAudio: boolean = false;
+    if (config) {
+      isMuteAudio = config.get("muteAudio") as boolean ?? false;
     }
+    recordConfig.muteAudio = isMuteAudio;
+
+    const streamBufferSize = call.argument("streamBufferSize") as number;
+    if (streamBufferSize !== undefined && streamBufferSize !== null) {
+      recordConfig.streamBufferSize = streamBufferSize;
+    }
+
+    recordConfig.enableBackgroundRecording =
+      Utils.firstNonNull(call.argument("enableBackgroundRecording"), true);
+
+    return recordConfig;
+  }
+
+  private createDefaultStreamPath(encoder: string): string {
+    const filesDir = this.permissionManager.getFilesDir();
+    if (filesDir == null || filesDir.trim() === '') {
+      throw new Error('Unable to resolve filesDir for startStream output path.');
+    }
+
+    const extension = this.getFileExtension(encoder);
+    return `${filesDir}/record_stream_${Date.now()}.${extension}`;
+  }
+
+  private getFileExtension(encoder: string): string {
+    switch (encoder) {
+      case 'wav':
+        return 'wav';
+      default:
+        return 'm4a';
+    }
+  }
 
   createRecorder(recorderId: string): void {
     let recorder: RecorderWrapper = new RecorderWrapper(recorderId, this.messenger);

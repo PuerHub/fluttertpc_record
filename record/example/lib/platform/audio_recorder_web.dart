@@ -6,11 +6,14 @@ import 'package:web/web.dart' as web;
 import 'package:record/record.dart';
 
 mixin AudioRecorderMixin {
-  Future<void> recordFile(AudioRecorder recorder, RecordConfig config) {
-    return recorder.start(config, path: '');
+  Future<String?> recordFile(
+      AudioRecorder recorder, RecordConfig config) async {
+    await recorder.start(config, path: '');
+    return null;
   }
 
-  Future<void> recordStream(AudioRecorder recorder, RecordConfig config) async {
+  Future<String?> recordStream(
+      AudioRecorder recorder, RecordConfig config) async {
     final bytes = <int>[];
     final stream = await recorder.startStream(config);
 
@@ -22,7 +25,10 @@ mixin AudioRecorderMixin {
         ),
       ),
     );
+    return null;
   }
+
+  Future<void> waitForRecordStreamSaved() async {}
 
   void downloadWebData(String path) {
     // Simple download code for web testing

@@ -15,6 +15,7 @@
 
 export class RecordConfig {
   path: string = "";
+  isStream: boolean = false;
   encoder: string = "";
   bitRate: number = 0;
   sampleRate: number = 0;

@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "module description"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "description"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "record_example"
+    },
+    {
+      "name": "use_microphone_reason",
+      "value": "需要麦克风权限以录制您的语音指令"
+    }
+  ]
+}

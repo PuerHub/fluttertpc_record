@@ -22,6 +22,7 @@ import { IRecorder } from './IRecorder';
 import { RecorderStateStreamHandler } from './RecorderStateStreamHandler';
 import { RecorderRecordStreamHandler } from './RecorderRecordStreamHandler';
 import { media } from '@kit.MediaKit';
+import { audio } from '@kit.AudioKit';
 
 
 export class MediaRecorder implements IRecorder {
@@ -30,27 +31,36 @@ export class MediaRecorder implements IRecorder {
   private mAvRecorder: media.AVRecorder | null = null;
   private fileMediaPath: string = '';
   private fileConfigPath: string = '';
-  private mMaxAmplitudeCur: number = 0.0001;
-  private mMaxAmplitude: number = -160.0001
+  private mMaxAmplitudeCur: number = -160.0;
+  private mMaxAmplitude: number = -160.0
   isRecording: boolean = false;
   isPaused: boolean = false;
   private recorderStateStreamHandler: RecorderStateStreamHandler | null = null;
+  private recorderRecordStreamHandler: RecorderRecordStreamHandler | null = null;
+  private audioCapturer: audio.AudioCapturer | null = null;
+  private readLoopRunning: boolean = false;
+  private readonly STREAM_BUFFER_SIZE: number = 4096;
 
   constructor(recorderStateStreamHandler: RecorderStateStreamHandler,
     recorderRecordStreamHandler: RecorderRecordStreamHandler) {
     this.recorderStateStreamHandler = recorderStateStreamHandler;
+    this.recorderRecordStreamHandler = recorderRecordStreamHandler;
   }
 
   getAmplitude(): Array<number> {
-    if (this.mAvRecorder != null || this.mAvRecorder != undefined) {
-      this.mAvRecorder.getAudioCapturerMaxAmplitude().then((maxAmplitude) => {
+    if (this.audioCapturer != null || this.readLoopRunning) {
+      return [this.mMaxAmplitudeCur, this.mMaxAmplitude];
+    }
+
+    if (this.mAvRecorder != null && this.mAvRecorder != undefined) {
+      this.mAvRecorder.getAudioCapturerMaxAmplitude().then((maxAmplitude: number) => {
         this.mMaxAmplitudeCur = maxAmplitude;
+      }).catch((error: Error) => {
+        console.error(this.TAG + ` getAudioCapturerMaxAmplitude failed: ${error.message}`);
       });
-      let fixedCur = this.mMaxAmplitudeCur + 0.0001;
-      let fixedMax = this.mMaxAmplitude + 0.0001;
-      return [fixedCur, fixedMax];
+      return [this.mMaxAmplitudeCur, this.mMaxAmplitude];
     } else {
-      return [0.0001, 0.0001];
+      return [-160.0, -160.0];
     }
   }
 
@@ -67,10 +77,79 @@ export class MediaRecorder implements IRecorder {
 
   start(config: RecordConfig): void {
     this.stopRecording();
+
+    if (config.isStream) {
+      this.startStreamCapture(config);
+      return;
+    }
+
     if (this.mAvRecorder == null || this.mAvRecorder == undefined) {
       this.createRecorder(config);
     } else {
       this.realStartRecording(config);
+    }
+  }
+
+  private startStreamCapture(config: RecordConfig): void {
+    this.mMaxAmplitudeCur = -160.0;
+    this.mMaxAmplitude = -160.0;
+
+    this.createAudioCapturer(config).then(() => {
+      this.startAudioCapturerReadLoop();
+      this.updateState(RecordState.RECORD);
+    }).catch((error: Error) => {
+      console.error(this.TAG + ` startStreamCapture failed: ${error.message}`);
+      this.updateState(RecordState.STOP);
+    });
+  }
+
+  private async createAudioCapturer(config: RecordConfig): Promise<void> {
+    this.fileConfigPath = config.path;
+
+    const streamInfo: audio.AudioStreamInfo = {
+      samplingRate: this.getSampleRate(config.sampleRate),
+      channels: this.getChannel(config.numChannels),
+      sampleFormat: audio.AudioSampleFormat.SAMPLE_FORMAT_S16LE,
+      encodingType: audio.AudioEncodingType.ENCODING_TYPE_RAW,
+    };
+
+    const capturerInfo: audio.AudioCapturerInfo = {
+      source: audio.SourceType.SOURCE_TYPE_MIC,
+      capturerFlags: 0,
+    };
+
+    const capturerOptions: audio.AudioCapturerOptions = {
+      streamInfo: streamInfo,
+      capturerInfo: capturerInfo,
+    };
+
+    this.audioCapturer = await audio.createAudioCapturer(capturerOptions);
+    await this.audioCapturer.start();
+  }
+
+  private startAudioCapturerReadLoop(): void {
+    if (this.audioCapturer == null) {
+      return;
+    }
+
+    this.readLoopRunning = true;
+    this.readAudioCapturer();
+  }
+
+  private async readAudioCapturer(): Promise<void> {
+    while (this.readLoopRunning && this.audioCapturer != null) {
+      try {
+        const audioBuffer = await this.audioCapturer.read(this.STREAM_BUFFER_SIZE, true);
+        if (audioBuffer.byteLength > 0) {
+          const data = new Uint8Array(audioBuffer);
+          this.updateAmplitudeFromPcm(data);
+          this.recorderRecordStreamHandler?.sendRecordChunkEvent(data);
+        }
+      } catch (error) {
+        const err = error as Error;
+        console.error(this.TAG + ` readAudioCapturer failed: ${err.message}`);
+        this.readLoopRunning = false;
+      }
     }
   }
 
@@ -112,6 +191,11 @@ export class MediaRecorder implements IRecorder {
   }
 
   async stop(callback?: (path: string) => void): Promise<void> {
+    if (this.audioCapturer != null) {
+      await this.stopAudioCapturer();
+      this.updateState(RecordState.STOP);
+    }
+
     if (this.mAvRecorder != null) {
       if (this.mAvRecorder.state === 'started' || this.mAvRecorder.state === 'paused') {
         await this.mAvRecorder.stop();
@@ -135,6 +219,13 @@ export class MediaRecorder implements IRecorder {
   }
 
   async pause(): Promise<void> {
+    if (this.audioCapturer != null) {
+      this.readLoopRunning = false;
+      await this.audioCapturer.stop();
+      this.updateState(RecordState.PAUSE);
+      return;
+    }
+
     if (this.mAvRecorder != null && this.mAvRecorder.state === 'started') {
       await this.mAvRecorder.pause();
       this.updateState(RecordState.PAUSE);
@@ -142,6 +233,13 @@ export class MediaRecorder implements IRecorder {
   }
 
   async resume(): Promise<void> {
+    if (this.audioCapturer != null) {
+      await this.audioCapturer.start();
+      this.startAudioCapturerReadLoop();
+      this.updateState(RecordState.RECORD);
+      return;
+    }
+
     if (this.mAvRecorder != null && this.mAvRecorder.state === 'paused') {
       await this.mAvRecorder.resume();
       this.updateState(RecordState.RECORD);
@@ -153,6 +251,14 @@ export class MediaRecorder implements IRecorder {
   }
 
   async stopRecording(): Promise<void> {
+    if (this.audioCapturer != null) {
+      try {
+        await this.stopAudioCapturer();
+      } catch (e) {
+        console.error("stopAudioCapturer", e);
+      }
+    }
+
     if (this.mAvRecorder != null) {
       try {
         if (this.mAvRecorder.state === 'started' || this.mAvRecorder.state === 'paused' || this.isRecording ||
@@ -172,6 +278,29 @@ export class MediaRecorder implements IRecorder {
     }
     this.updateState(RecordState.STOP)
     this.mMaxAmplitude = -160.0
+    this.mMaxAmplitudeCur = -160.0
+  }
+
+  private async stopAudioCapturer(): Promise<void> {
+    this.readLoopRunning = false;
+
+    if (this.audioCapturer == null) {
+      return;
+    }
+
+    try {
+      await this.audioCapturer.stop();
+    } catch (e) {
+      console.error(this.TAG + ' stopAudioCapturer stop', e);
+    }
+
+    try {
+      await this.audioCapturer.release();
+    } catch (e) {
+      console.error(this.TAG + ' stopAudioCapturer release', e);
+    }
+
+    this.audioCapturer = null;
   }
 
   updateState(state: RecordState): void {
@@ -234,5 +363,72 @@ export class MediaRecorder implements IRecorder {
     this.file = fs.openSync(filePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
     const fd: number = this.file.fd;
     return fd;
+  }
+
+  private getSampleRate(sampleRate: number): audio.AudioSamplingRate {
+    switch (sampleRate) {
+      case 8000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_8000;
+      case 16000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_16000;
+      case 22050:
+        return audio.AudioSamplingRate.SAMPLE_RATE_22050;
+      case 24000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_24000;
+      case 32000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_32000;
+      case 48000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_48000;
+      default:
+        return audio.AudioSamplingRate.SAMPLE_RATE_44100;
+    }
+  }
+
+  private getChannel(numChannels: number): audio.AudioChannel {
+    return numChannels > 1
+      ? audio.AudioChannel.CHANNEL_2
+      : audio.AudioChannel.CHANNEL_1;
+  }
+
+  private updateAmplitudeFromPcm(data: Uint8Array): void {
+    if (data.byteLength < 2) {
+      return;
+    }
+
+    const sampleCount = Math.floor(data.byteLength / 2);
+    if (sampleCount <= 0) {
+      return;
+    }
+
+    const dataView = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let sumSquares = 0.0;
+    let peakNormalized = 0.0;
+
+    for (let i = 0; i < sampleCount; i++) {
+      const sample = dataView.getInt16(i * 2, true);
+      const normalized = Math.abs(sample / 32768.0);
+      if (normalized > peakNormalized) {
+        peakNormalized = normalized;
+      }
+      sumSquares += normalized * normalized;
+    }
+
+    const rmsNormalized = Math.sqrt(sumSquares / sampleCount);
+    const currentDb = this.toDbfs(rmsNormalized);
+    const peakDb = this.toDbfs(peakNormalized);
+
+    this.mMaxAmplitudeCur = currentDb;
+    if (peakDb > this.mMaxAmplitude) {
+      this.mMaxAmplitude = peakDb;
+    }
+  }
+
+  private toDbfs(value: number): number {
+    if (value <= 0.0) {
+      return -160.0;
+    }
+
+    const db = 20.0 * (Math.log(value) / Math.log(10.0));
+    return db < -160.0 ? -160.0 : db;
   }
 }

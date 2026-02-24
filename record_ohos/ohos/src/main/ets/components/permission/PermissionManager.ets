@@ -33,6 +33,10 @@ export default class PermissionManager {
     this.ability = ability;
   }
 
+  getFilesDir(): string | null {
+    return this.ability?.context?.filesDir ?? null;
+  }
+
   async checkPermission() {
     try {
       let grantStatus = this.isPermissionGranted();
@@ -49,7 +53,12 @@ export default class PermissionManager {
    * @param permissions
    */
   async requestNecessaryPermissions(permissions: Array<Permissions>, result?: MethodResult): Promise<void> {
-    await this.atManager.requestPermissionsFromUser(this.ability?.context, permissions).then((data) => {
+    if (this.ability == null) {
+      result?.success(false);
+      return;
+    }
+
+    await this.atManager.requestPermissionsFromUser(this.ability.context, permissions).then((data) => {
       let permissionName: Array<string> = data.permissions;
       let grantStatus: Array<number> = data.authResults;
       let length: number = grantStatus.length;

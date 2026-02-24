@@ -48,10 +48,12 @@ export class RecorderWrapper {
   }
 
   startRecordingToFile(config: RecordConfig, result: MethodResult) {
+    config.isStream = false;
     this.startRecording(config, result)
   }
 
   startRecordingToStream(config: RecordConfig, result: MethodResult) {
+    config.isStream = true;
     this.startRecording(config, result)
   }
 
@@ -102,12 +104,20 @@ export class RecorderWrapper {
     if (this.recorder != null) {
       let amps = this.recorder!.getAmplitude();
       let amp: Map<string, number> = new Map<string, number>();
-      amp.set("current", amps[0]);
-      amp.set("max", amps[1]);
+      amp.set("current", this.forceDoubleForChannel(amps[0]));
+      amp.set("max", this.forceDoubleForChannel(amps[1]));
       result.success(amp)
     } else {
       result.success(null)
     }
+  }
+
+  private forceDoubleForChannel(value: number): number {
+    if (value == Math.floor(value)) {
+      return value + 0.000001;
+    }
+
+    return value;
   }
 
   resume(result: MethodResult) {
@@ -154,9 +164,7 @@ export class RecorderWrapper {
     } finally {
       this.recorder = null;
     }
-    this.eventChannel!.setStreamHandler(null)
     this.eventChannel = null
-    this.eventRecordChannel!.setStreamHandler(null)
     this.eventRecordChannel = null
   }
 }

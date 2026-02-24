@@ -8,8 +8,10 @@ import 'platform/audio_recorder_platform.dart';
 
 class Recorder extends StatefulWidget {
   final void Function(String path) onStop;
+  final bool useStream;
 
-  const Recorder({super.key, required this.onStop});
+  const Recorder({Key? key, required this.onStop, this.useStream = false})
+      : super(key: key);
 
   @override
   State<Recorder> createState() => _RecorderState();
@@ -23,6 +25,7 @@ class _RecorderState extends State<Recorder> with AudioRecorderMixin {
   RecordState _recordState = RecordState.stop;
   StreamSubscription<Amplitude>? _amplitudeSub;
   Amplitude? _amplitude;
+  String? _streamOutputPath;
 
   @override
   void initState() {
@@ -44,7 +47,8 @@ class _RecorderState extends State<Recorder> with AudioRecorderMixin {
   Future<void> _start() async {
     try {
       if (await _audioRecorder.hasPermission()) {
-        const encoder = AudioEncoder.aacLc;
+        final encoder =
+            widget.useStream ? AudioEncoder.wav : AudioEncoder.aacLc;
 
         if (!await _isEncoderSupported(encoder)) {
           return;
@@ -53,13 +57,13 @@ class _RecorderState extends State<Recorder> with AudioRecorderMixin {
         final devs = await _audioRecorder.listInputDevices();
         debugPrint(devs.toString());
 
-        const config = RecordConfig(encoder: encoder, numChannels: 1);
+        final config = RecordConfig(encoder: encoder, numChannels: 1);
 
-        // Record to file
-        await recordFile(_audioRecorder, config);
-
-        // Record to stream
-        // await recordStream(_audioRecorder, config);
+        if (widget.useStream) {
+          _streamOutputPath = await recordStream(_audioRecorder, config);
+        } else {
+          _streamOutputPath = await recordFile(_audioRecorder, config);
+        }
 
         _recordDuration = 0;
 
@@ -75,11 +79,21 @@ class _RecorderState extends State<Recorder> with AudioRecorderMixin {
   Future<void> _stop() async {
     final path = await _audioRecorder.stop();
 
-    if (path != null) {
-      widget.onStop(path);
-
-      downloadWebData(path);
+    if (widget.useStream) {
+      await waitForRecordStreamSaved();
     }
+
+    final outputPath = widget.useStream
+        ? (_streamOutputPath ?? path)
+        : (path ?? _streamOutputPath);
+
+    if (outputPath != null) {
+      widget.onStop(outputPath);
+
+      downloadWebData(outputPath);
+    }
+
+    _streamOutputPath = null;
   }
 
   Future<void> _pause() => _audioRecorder.pause();
@@ -124,29 +138,26 @@ class _RecorderState extends State<Recorder> with AudioRecorderMixin {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      home: Scaffold(
-        body: Column(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
           mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                _buildRecordStopControl(),
-                const SizedBox(width: 20),
-                _buildPauseResumeControl(),
-                const SizedBox(width: 20),
-                _buildText(),
-              ],
-            ),
-            if (_amplitude != null) ...[
-              const SizedBox(height: 40),
-              Text('Current: ${_amplitude?.current ?? 0.0}'),
-              Text('Max: ${_amplitude?.max ?? 0.0}'),
-            ],
+          children: <Widget>[
+            _buildRecordStopControl(),
+            const SizedBox(width: 20),
+            _buildPauseResumeControl(),
+            const SizedBox(width: 20),
+            _buildText(),
           ],
         ),
-      ),
+        if (_amplitude != null) ...[
+          const SizedBox(height: 40),
+          Text(
+              'Current: ${(_amplitude?.current ?? 0.0).toStringAsFixed(1)} dBFS'),
+          Text('Max: ${(_amplitude?.max ?? 0.0).toStringAsFixed(1)} dBFS'),
+        ],
+      ],
     );
   }
 

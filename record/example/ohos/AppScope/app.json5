@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "com.example.record_ohos_example",
+    "bundleName": "com.llfbandit.record_example",
     "vendor": "example",
     "versionCode": 1000000,
     "versionName": "1.0.0",

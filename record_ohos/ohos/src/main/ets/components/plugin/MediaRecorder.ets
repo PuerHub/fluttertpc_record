@@ -40,6 +40,8 @@ export class MediaRecorder implements IRecorder {
   private recorderRecordStreamHandler: RecorderRecordStreamHandler | null = null;
   private audioCapturer: audio.AudioCapturer | null = null;
   private readLoopRunning: boolean = false;
+  private audioInterrupted: boolean = false;
+  private muteWhenInterruptedEnabled: boolean = false;
   private readonly STREAM_BUFFER_SIZE: number = 4096;
 
   constructor(recorderStateStreamHandler: RecorderStateStreamHandler,
@@ -146,7 +148,57 @@ export class MediaRecorder implements IRecorder {
     };
 
     this.audioCapturer = await audio.createAudioCapturer(capturerOptions);
+
+    // 尝试启用静音打断模式（API 20+）：被打断时只静音而不停止采集，恢复后自动带音量
+    // 低于 API 20 的设备会走 catch 降级到传统打断重启逻辑
+    try {
+      await this.audioCapturer.setWillMuteWhenInterrupted(true);
+      this.muteWhenInterruptedEnabled = true;
+      console.info(`${this.TAG} ✅ setWillMuteWhenInterrupted enabled`);
+    } catch (e) {
+      this.muteWhenInterruptedEnabled = false;
+      console.warn(`${this.TAG} setWillMuteWhenInterrupted not supported, using fallback: ${(e as Error).message}`);
+    }
+
+    // 注册音频打断监听，处理其他应用（如视频通话）抢占麦克风的情况
+    this.audioCapturer.on('audioInterrupt', (interruptEvent: audio.InterruptEvent) => {
+      console.info(`${this.TAG} audioInterrupt: eventType=${interruptEvent.eventType}, `
+        + `forceType=${interruptEvent.forceType}, hintType=${interruptEvent.hintType}`);
+
+      if (interruptEvent.eventType === audio.InterruptType.INTERRUPT_TYPE_BEGIN) {
+        this.audioInterrupted = true;
+        if (!this.muteWhenInterruptedEnabled
+          && interruptEvent.forceType === audio.InterruptForceType.INTERRUPT_FORCE) {
+          // 静音打断未启用时，系统强制停止采集，readLoop 会因 read() 失败而退出
+          console.warn(`${this.TAG} ⚠️ AudioCapturer forcibly interrupted by system`);
+          this.readLoopRunning = false;
+        }
+      } else if (interruptEvent.eventType === audio.InterruptType.INTERRUPT_TYPE_END) {
+        console.info(`${this.TAG} Audio interruption ended`);
+        this.audioInterrupted = false;
+        if (!this.muteWhenInterruptedEnabled) {
+          // 静音打断未启用时，需要手动重启 AudioCapturer
+          this.restartCapturerAfterInterrupt();
+        }
+        // 静音打断模式下无需任何操作，AudioCapturer 会自动恢复正常音量
+      }
+    });
+
     await this.audioCapturer.start();
+  }
+
+  private async restartCapturerAfterInterrupt(): Promise<void> {
+    if (this.audioCapturer == null) {
+      console.warn(`${this.TAG} Cannot restart: AudioCapturer is null`);
+      return;
+    }
+    try {
+      await this.audioCapturer.start();
+      this.startAudioCapturerReadLoop();
+      console.info(`${this.TAG} ✅ AudioCapturer recovered after interrupt`);
+    } catch (e) {
+      console.error(`${this.TAG} ❌ Failed to recover AudioCapturer: ${(e as Error).message}`);
+    }
   }
 
   private startAudioCapturerReadLoop(): void {
@@ -320,9 +372,17 @@ export class MediaRecorder implements IRecorder {
 
   private async stopAudioCapturer(): Promise<void> {
     this.readLoopRunning = false;
+    this.audioInterrupted = false;
+    this.muteWhenInterruptedEnabled = false;
 
     if (this.audioCapturer == null) {
       return;
+    }
+
+    try {
+      this.audioCapturer.off('audioInterrupt');
+    } catch (e) {
+      console.error(this.TAG + ' stopAudioCapturer off audioInterrupt', e);
     }
 
     try {

@@ -75,15 +75,19 @@ class RecorderStreamDelegate: NSObject, AudioRecordingStreamDelegate {
         try setVoiceProcessing(echoCancel: false, autoGain: false, audioEngine: audioEngine)
       } catch {}
     }
-    
+
     audioEngine?.inputNode.removeTap(onBus: bus)
     audioEngine?.stop()
     audioEngine = nil
-    
-    completionHandler(nil)
-    onStop()
-    
     config = nil
+
+    // PCM chunks are dispatched to the main thread asynchronously (DispatchQueue.main.async).
+    // By enqueuing the completion handler on the main thread here, we guarantee it runs
+    // *after* all previously-queued PCM deliveries, preventing tail-data loss.
+    DispatchQueue.main.async {
+      completionHandler(nil)
+      self.onStop()
+    }
   }
   
   func pause() {
